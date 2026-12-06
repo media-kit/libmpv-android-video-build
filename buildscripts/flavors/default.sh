@@ -39,6 +39,7 @@ cpuflags=
 	--pkg-config-flags=--static \
 	\
 	--disable-muxers \
+	--enable-muxer=spdif \
 	--disable-decoders \
 	--disable-encoders \
 	--disable-demuxers \
