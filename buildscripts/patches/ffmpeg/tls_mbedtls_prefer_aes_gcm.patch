@@ -1,0 +1,87 @@
+avformat/tls_mbedtls: offer AES-GCM suites first when the CPU has hardware AES
+diff --git a/libavformat/tls_mbedtls.c b/libavformat/tls_mbedtls.c
+index 8503523..f56dee3 100644
+--- a/libavformat/tls_mbedtls.c
++++ b/libavformat/tls_mbedtls.c
+@@ -26,11 +26,17 @@
+ #include <mbedtls/platform.h>
+ #include <mbedtls/ssl.h>
+ #include <mbedtls/x509_crt.h>
++#include <string.h>
++#if defined(__aarch64__) && defined(__linux__)
++#include <asm/hwcap.h>
++#include <sys/auxv.h>
++#endif
+ 
+ #include "avformat.h"
+ #include "internal.h"
+ #include "url.h"
+ #include "tls.h"
++#include "libavutil/mem.h"
+ #include "libavutil/parseutils.h"
+ 
+ typedef struct TLSContext {
+@@ -44,6 +50,7 @@ typedef struct TLSContext {
+     mbedtls_x509_crt own_cert;
+     mbedtls_pk_context priv_key;
+     char *priv_key_pw;
++    int *ciphersuites;
+ } TLSContext;
+ 
+ #define OFFSET(x) offsetof(TLSContext, x)
+@@ -60,6 +67,7 @@ static int tls_close(URLContext *h)
+     mbedtls_ssl_config_free(&tls_ctx->ssl_config);
+     mbedtls_ctr_drbg_free(&tls_ctx->ctr_drbg_context);
+     mbedtls_entropy_free(&tls_ctx->entropy_context);
++    av_freep(&tls_ctx->ciphersuites);
+ 
+     ffurl_closep(&tls_ctx->tls_shared.tcp);
+     return 0;
+@@ -164,6 +172,36 @@ static void parse_options(TLSContext *tls_ctxc, const char *uri)
+         tls_ctxc->priv_key_pw = av_strdup(buf);
+ }
+ 
++#if defined(__aarch64__) && defined(__linux__)
++static int is_aes_gcm(int id)
++{
++    const char *name = mbedtls_ssl_get_ciphersuite_name(id);
++    return strstr(name, "-AES-") && strstr(name, "-GCM-");
++}
++
++static int *aes_gcm_first_ciphersuites(void)
++{
++    const int *list = mbedtls_ssl_list_ciphersuites();
++    int *out;
++    size_t n = 0, j = 0;
++
++    if ((getauxval(AT_HWCAP) & (HWCAP_ASIMD | HWCAP_AES)) != (HWCAP_ASIMD | HWCAP_AES))
++        return NULL;
++    while (list[n])
++        n++;
++    if (!(out = av_malloc_array(n + 1, sizeof(*out))))
++        return NULL;
++    for (size_t i = 0; i < n; i++)
++        if (is_aes_gcm(list[i]))
++            out[j++] = list[i];
++    for (size_t i = 0; i < n; i++)
++        if (!is_aes_gcm(list[i]))
++            out[j++] = list[i];
++    out[j] = 0;
++    return out;
++}
++#endif
++
+ static int tls_open(URLContext *h, const char *uri, int flags, AVDictionary **options)
+ {
+     TLSContext *tls_ctx = h->priv_data;
+@@ -236,6 +274,10 @@ static int tls_open(URLContext *h, const char *uri, int flags, AVDictionary **op
+                               shr->verify ? MBEDTLS_SSL_VERIFY_REQUIRED : MBEDTLS_SSL_VERIFY_NONE);
+     mbedtls_ssl_conf_rng(&tls_ctx->ssl_config, mbedtls_ctr_drbg_random, &tls_ctx->ctr_drbg_context);
+     mbedtls_ssl_conf_ca_chain(&tls_ctx->ssl_config, &tls_ctx->ca_cert, NULL);
++#if defined(__aarch64__) && defined(__linux__)
++    if ((tls_ctx->ciphersuites = aes_gcm_first_ciphersuites()))
++        mbedtls_ssl_conf_ciphersuites(&tls_ctx->ssl_config, tls_ctx->ciphersuites);
++#endif
+ 
+     // set own certificate and private key
+     if ((ret = mbedtls_ssl_conf_own_cert(&tls_ctx->ssl_config, &tls_ctx->own_cert, &tls_ctx->priv_key)) != 0) {
