@@ -1,0 +1,24 @@
+vo: clear request_redraw for VO_CAP_NORETAIN to stop busy loop (backport of mpv 903c805a37)
+diff --git a/video/out/vo.c b/video/out/vo.c
+index 4fab586dfd..7df78c9f3f 100644
+--- a/video/out/vo.c
++++ b/video/out/vo.c
+@@ -1000,11 +1000,17 @@ static void do_redraw(struct vo *vo)
+ {
+     struct vo_internal *in = vo->in;
+ 
+-    if (!vo->config_ok || (vo->driver->caps & VO_CAP_NORETAIN))
++    if (!vo->config_ok)
+         return;
+ 
+     pthread_mutex_lock(&in->lock);
+     in->request_redraw = false;
++
++    if (vo->driver->caps & VO_CAP_NORETAIN) {
++        pthread_mutex_unlock(&in->lock);
++        return;
++    }
++
+     bool full_redraw = in->dropped_frame;
+     struct vo_frame *frame = NULL;
+     if (!vo->driver->untimed)
