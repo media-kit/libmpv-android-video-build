@@ -1,0 +1,32 @@
+From 9304baf57ca4352a8f85823cc1426103194719b3 Mon Sep 17 00:00:00 2001
+From: Xiujun Wang <xiujunwang.dev@gmail.com>
+Date: Tue, 29 Sep 2026 21:15:55 +0800
+Subject: [PATCH 1/2] avformat/hls: advance the init section read pointer
+
+The init section is read through a fixed-size AVIO buffer. When it
+needs more than one read, copying from the start again duplicates the
+first chunk and corrupts the data that follows. Copy from the current
+read offset instead.
+
+Fixes: #24603
+Signed-off-by: Xiujun Wang <xiujunwang.dev@gmail.com>
+---
+ libavformat/hls.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+index 114f399de5..e8ac03805b 100644
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -1607,7 +1607,7 @@ reload:
+     if (v->init_sec_buf_read_offset < v->init_sec_data_len) {
+         /* Push init section out first before first actual segment */
+         int copy_size = FFMIN(v->init_sec_data_len - v->init_sec_buf_read_offset, buf_size);
+-        memcpy(buf, v->init_sec_buf, copy_size);
++        memcpy(buf, v->init_sec_buf + v->init_sec_buf_read_offset, copy_size);
+         v->init_sec_buf_read_offset += copy_size;
+         return copy_size;
+     }
+-- 
+2.56.1
+
